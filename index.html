@@ -59,13 +59,13 @@ const CHARS = {
 };
 const ORDER = ['unai','laura','enara'];
 const MENSAJES = [
-  "Enhorabuena: acabas de perder 60 segundos de tu vida que no vas a recuperar. Era el plan desde el principio. ¡Feliz Navidad!",
+  "Enhorabuena: acabas de perder 45 segundos de tu vida que no vas a recuperar. Era el plan desde el principio. ¡Feliz Navidad!",
   "¿De verdad te has esforzado? La puntuación no sirve para nada. No hay premio. Nunca lo hubo. ¡Felices fiestas!",
   "Gracias por participar en nuestro experimento: \"¿Cuánta gente juega a una tontería solo porque se la manda la familia?\". Ya van muchos. ¡Feliz Navidad!",
   "Este juego no tiene ningún objetivo. Lo hemos hecho solo para veros esquivar {objeto_resta}. Y lo has hecho. ¡Felices fiestas!",
-  "Te hemos robado un minuto de tu vida y encima vas a darle a \"Otra vez\". Lo sabemos. ¡Feliz Navidad!",
+  "Te hemos robado casi un minuto de tu vida y encima vas a darle a \"Otra vez\". Lo sabemos. ¡Feliz Navidad!",
 ];
-const DURACION = 60, PTS_SUMA = 100, PTS_RESTA = 50, T_DOBLES = 8, T_IMAN = 6;
+const DURACION = 45, PTS_SUMA = 100, PTS_RESTA = 50, T_DOBLES = 8, T_IMAN = 6;
 
 // ---------- pixel font ----------
 const G = {
@@ -187,7 +187,7 @@ let G_ = null;
 function newGame() {
   const c = CHARS[sel];
   G_ = { t:0, puntos:0, objs:[], fx:[], spawn:0.5, px:W/2, dir:1, moving:false, anim:0, react:null, reactT:0,
-    dobles:0, iman:0, nextBoost:[10+Math.random()*4, 24+Math.random()*4, 38+Math.random()*4, 50+Math.random()*3], boostIdx:0,
+    dobles:0, iman:0, nextBoost:[8+Math.random()*3, 18+Math.random()*3, 28+Math.random()*3, 37+Math.random()*2], boostIdx:0,
     count:3.0, done:false, c, cogidos:0, esquivados:0 };
   keysDown.clear(); pointerX = null;
 }
