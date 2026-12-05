@@ -185,18 +185,20 @@ const MEL = (
 // un acorde (raíz, quinta) por compás de 4 negras
 const BAJ = ('C,C,C,F,F,G,G,C,C,C,C,F,F,G,G,C,C,C,C,C,F,C,D,G,C,C,C,C,F,C,G,C').split(',');
 const ROOT = { C:['C3','G2'], F:['F2','C3'], G:['G2','D3'], D:['D3','A2'] };
-const BPM = 168, BEAT = 60 / BPM;
+// modo 'juego': rápida; modo 'calma' (inicio y pantallas finales): más lenta y más tenue
+const MODOS = { juego:{ bpm:168, vol:1, bells:true }, calma:{ bpm:112, vol:0.45, bells:false } };
 const Musica = {
-  on:false, timer:null, gain:null, t0:0, mi:0, mt:0, bi:0, noise:null,
-  start() {
+  on:false, modo:null, timer:null, gain:null, t0:0, mi:0, mt:0, bi:0, noise:null, beat:60/168, cfg:null,
+  start(modo, delay=0) {
     this.stop(); if (!sonido || !musica) return; const a = ac(); if (!a) return;
-    this.gain = a.createGain(); this.gain.gain.value = 1; this.gain.connect(a.destination);
+    this.modo = modo; this.cfg = MODOS[modo]; this.beat = 60 / this.cfg.bpm;
+    this.gain = a.createGain(); this.gain.gain.value = this.cfg.vol; this.gain.connect(a.destination);
     if (!this.noise) { const b = a.createBuffer(1, a.sampleRate * 0.1, a.sampleRate), d = b.getChannelData(0); for (let i=0;i<d.length;i++) d[i] = Math.random()*2-1; this.noise = b; }
-    this.on = true; this.t0 = a.currentTime + 0.1; this.mi = 0; this.mt = 0; this.bi = 0;
+    this.on = true; this.t0 = a.currentTime + 0.1 + delay; this.mi = 0; this.mt = 0; this.bi = 0;
     this.timer = setInterval(() => this.tick(), 40); this.tick();
   },
   stop() {
-    this.on = false; if (this.timer) clearInterval(this.timer); this.timer = null;
+    this.on = false; this.modo = null; if (this.timer) clearInterval(this.timer); this.timer = null;
     if (this.gain && AC) { const g = this.gain; try { g.gain.setTargetAtTime(0, AC.currentTime, 0.03); } catch(e) {} setTimeout(() => { try { g.disconnect(); } catch(e) {} }, 300); }
     this.gain = null;
   },
@@ -216,15 +218,15 @@ const Musica = {
   tick() {
     if (!this.on || !AC) return; const until = AC.currentTime + 0.25;
     const LOOP = MEL.reduce((s, x) => s + x[1], 0);
-    while (this.t0 + this.mt * BEAT < until) {
-      const [n, d] = MEL[this.mi % MEL.length], t = this.t0 + this.mt * BEAT;
-      if (n !== '-') this.note('square', NF(n), t, d * BEAT, 0.045);
+    while (this.t0 + this.mt * this.beat < until) {
+      const [n, d] = MEL[this.mi % MEL.length], t = this.t0 + this.mt * this.beat;
+      if (n !== '-') this.note('square', NF(n), t, d * this.beat, 0.045);
       this.mt += d; this.mi++;
     }
-    while (this.t0 + this.bi * BEAT < until) {
-      const t = this.t0 + this.bi * BEAT, beat = this.bi % LOOP, ch = ROOT[BAJ[Math.floor(beat / 4) % BAJ.length]];
-      this.note('triangle', NF(ch[beat % 2]), t, BEAT * 0.9, 0.11);
-      this.bell(t + BEAT / 2); if (beat % 2) this.bell(t);
+    while (this.t0 + this.bi * this.beat < until) {
+      const t = this.t0 + this.bi * this.beat, beat = this.bi % LOOP, ch = ROOT[BAJ[Math.floor(beat / 4) % BAJ.length]];
+      this.note('triangle', NF(ch[beat % 2]), t, this.beat * 0.9, 0.11);
+      if (this.cfg.bells) { this.bell(t + this.beat / 2); if (beat % 2) this.bell(t); }
       this.bi++;
     }
   },
@@ -232,8 +234,22 @@ const Musica = {
 function toggleMusica() {
   musica = !musica; try { localStorage.setItem('nav_musica', musica ? '1' : '0'); } catch(e) {}
   if (musica && !sonido) { sonido = true; try { localStorage.setItem('nav_sonido', '1'); } catch(e) {} }
-  if (musica && G_ && G_.count <= 0) Musica.start(); else if (!musica) Musica.stop();
 }
+// decide qué música toca según la pantalla (se llama en cada fotograma)
+let musicaDelay = 0;
+function syncMusica() {
+  let want = null;
+  if (sonido && musica && AC) {
+    if (screen === 'play') want = G_ && G_.count <= 0 ? 'juego' : null;
+    else if (screen === 'menu' || screen === 'result' || screen === 'ranking') want = 'calma';
+  }
+  if (want === Musica.modo) return;
+  if (!want) { Musica.stop(); return; }
+  // al acabar la partida, la calma entra después de la fanfarria final
+  Musica.start(want, want === 'calma' && Musica.modo === 'juego' || musicaDelay > now ? 1.6 : 0);
+}
+// el audio solo puede arrancar tras un toque o tecla (móviles): cualquier interacción lo desbloquea
+['pointerdown','touchend','click','keydown'].forEach(ev => document.addEventListener(ev, () => ac(), true));
 document.addEventListener('visibilitychange', () => { if (!AC) return; if (document.hidden) AC.suspend(); else AC.resume(); });
 const NOTE_ICO = ["...kkkk","...kwwk","...kkkk","...k..k","...k..k",".kkk.kk","kwwkkwk","kkkk.kk"];
 function drawMusicBtn() {
@@ -273,8 +289,9 @@ function drawSnow(dt) {
 
 // ---------- game ----------
 let G_ = null;
+// personaje un poco más grande y algo más arriba, para que el dedo no lo tape
+const CS = 1.25, LIFT = 34; function suelo() { return H - 2 - LIFT; }
 function newGame() {
-  Musica.stop();
   const c = CHARS[sel];
   G_ = { t:0, puntos:0, objs:[], fx:[], spawn:0.5, px:W/2, dir:1, moving:false, anim:0, react:null, reactT:0,
     dobles:0, iman:0, nextBoost:[8+Math.random()*3, 18+Math.random()*3, 28+Math.random()*3, 37+Math.random()*2], boostIdx:0,
@@ -283,8 +300,8 @@ function newGame() {
 }
 function charBox(px) {
   const enara = sel==='enara';
-  const h = enara ? 40 : 56, w = enara ? 34 : 28;
-  return { x0: px - w/2, x1: px + w/2, y0: H - 2 - h, y1: H - 2 };
+  const h = (enara ? 40 : 56) * CS, w = (enara ? 34 : 28) * CS;
+  return { x0: px - w/2, x1: px + w/2, y0: suelo() - h, y1: suelo() };
 }
 function spawnObj(kind) {
   const c = G_.c; let key;
@@ -298,7 +315,7 @@ function spawnObj(kind) {
 function addFx(txt, x, y, col) { G_.fx.push({ txt, x, y, col, t:0 }); }
 function updateGame(dt) {
   const g = G_;
-  if (g.count > 0) { const before = Math.ceil(g.count); g.count -= dt; const after = Math.ceil(g.count); if (after !== before) { after > 0 ? SFX.tick() : (SFX.go(), Musica.start()); } return; }
+  if (g.count > 0) { const before = Math.ceil(g.count); g.count -= dt; const after = Math.ceil(g.count); if (after !== before) { after > 0 ? SFX.tick() : SFX.go(); } return; }
   g.t += dt; g.anim += dt;
   if (g.t >= DURACION) { g.t = DURACION; endGame(); return; }
   // movement
@@ -308,7 +325,7 @@ function updateGame(dt) {
   g.moving = false;
   if (target !== null) { g.px += target*speed*dt; g.dir = target; g.moving = true; }
   else if (pointerX !== null) { const d = pointerX - g.px; if (Math.abs(d) > 2) { const step = Math.sign(d)*Math.min(Math.abs(d), speed*1.25*dt); g.px += step; g.dir = Math.sign(d); g.moving = true; } }
-  g.px = Math.max(18, Math.min(W-18, g.px));
+  g.px = Math.max(22, Math.min(W-22, g.px));
   // timers
   g.dobles = Math.max(0, g.dobles - dt); g.iman = Math.max(0, g.iman - dt); g.reactT = Math.max(0, g.reactT - dt);
   // spawn
@@ -345,9 +362,9 @@ function updateGame(dt) {
 let shake = 0;
 function drawChar(px, flip, frame) {
   const k = sel + '/' + frame, im = IMG[k]; if (!im) return;
-  const x = Math.round(px - 32), y = H - 64;
-  if (flip) { ctx.save(); ctx.translate(x + 64, y); ctx.scale(-1, 1); ctx.drawImage(im, 0, 0); ctx.restore(); }
-  else ctx.drawImage(im, x, y);
+  const S = Math.round(64 * CS), x = Math.round(px - S/2), y = Math.round(suelo() + 2*CS - S);
+  if (flip) { ctx.save(); ctx.translate(x + S, y); ctx.scale(-1, 1); ctx.drawImage(im, 0, 0, S, S); ctx.restore(); }
+  else ctx.drawImage(im, x, y, S, S);
 }
 function drawHud() {
   const g = G_;
@@ -386,7 +403,7 @@ function drawGame(dt) {
   if (g.reactT > 0 && g.react) frame = g.react;
   else if (g.moving) frame = Math.floor(g.anim*7)%2 ? 'andar_1' : 'andar_2';
   const flip = (frame.startsWith('andar') && g.dir < 0);
-  if (g.dobles > 0 || g.iman > 0) { ctx.globalAlpha = 0.35 + 0.2*Math.sin(now*12); ctx.fillStyle = GOLD; const b = charBox(g.px); ctx.beginPath(); ctx.ellipse(g.px, H - 4, (b.x1-b.x0)/2+6, 4, 0, 0, Math.PI*2); ctx.fill(); ctx.globalAlpha = 1; }
+  if (g.dobles > 0 || g.iman > 0) { ctx.globalAlpha = 0.35 + 0.2*Math.sin(now*12); ctx.fillStyle = GOLD; const b = charBox(g.px); ctx.beginPath(); ctx.ellipse(g.px, suelo() - 2, (b.x1-b.x0)/2+6, 4, 0, 0, Math.PI*2); ctx.fill(); ctx.globalAlpha = 1; }
   drawChar(g.px, flip, frame);
   // fx
   for (const f of g.fx) { const yy = Math.round(f.y - f.t*30); ctx.globalAlpha = Math.min(1, 1.6 - f.t*1.8); text(f.txt, f.x, yy, f.col, {center:true, sh:'#140a12'}); ctx.globalAlpha = 1; }
@@ -406,7 +423,7 @@ function drawGame(dt) {
 // ---------- end ----------
 let result = null, rankList = [], rankFrom = 'menu', rankLoading = false;
 async function endGame() {
-  const g = G_; screen = 'result'; Musica.stop(); SFX.end();
+  const g = G_; if (Musica.modo === 'juego') Musica.stop(); musicaDelay = now + 0.5; screen = 'result'; SFX.end();
   const entry = { nombre: nombre.trim().slice(0,14), puntos: g.puntos, pj: sel, t: Date.now() };
   const objTxt = g.c.restaTxt[Math.floor(Math.random()*g.c.restaTxt.length)];
   const msg = MENSAJES[Math.floor(Math.random()*MENSAJES.length)].replace('{objeto_resta}', objTxt);
@@ -540,12 +557,11 @@ function onTap(x, y) {
   SFX.click();
   if (id === 'jugar') tryPlay();
   else if (id === 'verrank') openRanking('menu');
-  else if (id === 'sonido') { sonido = !sonido; try { localStorage.setItem('nav_sonido', sonido ? '1' : '0'); } catch(e) {} if (!sonido) Musica.stop(); }
+  else if (id === 'sonido') { sonido = !sonido; try { localStorage.setItem('nav_sonido', sonido ? '1' : '0'); } catch(e) {} }
   else if (id === 'ranking') openRanking('result');
   else if (id === 'felic') screen = 'result';
   else if (id === 'otra') { newGame(); screen = 'play'; }
   else if (id === 'inicio') { screen = 'menu'; result = null; }
-  if (screen !== 'play') Musica.stop();
 }
 const keysDown = new Set(); let pointerX = null, pointerActive = false;
 cv.addEventListener('pointerdown', e => {
@@ -559,7 +575,7 @@ cv.addEventListener('pointermove', e => { if (screen === 'play' && pointerActive
 const up = () => { pointerActive = false; pointerX = null; };
 cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
 window.addEventListener('keydown', e => {
-  const k = e.key;
+  const k = e.key; ac();
   if (k === 'ArrowLeft' || k === 'a' || k === 'A') { keysDown.add('left'); e.preventDefault(); }
   if (k === 'ArrowRight' || k === 'd' || k === 'D') { keysDown.add('right'); e.preventDefault(); }
   if (screen === 'menu') {
@@ -591,6 +607,7 @@ function frame(ts) {
   else if (screen === 'result') { inp.style.display = 'none'; drawResult(); }
   else if (screen === 'ranking') { inp.style.display = 'none'; drawRanking(); }
   if (screen !== 'menu') inp.style.display = 'none';
+  syncMusica();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
