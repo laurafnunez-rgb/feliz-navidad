@@ -7,8 +7,8 @@
 <meta name="theme-color" content="#140a12">
 <style>
   :root { --bg:#140a12; }
-  html,body { margin:0; height:100%; background:var(--bg); overflow:hidden; touch-action:none; -webkit-user-select:none; user-select:none; -webkit-tap-highlight-color:transparent; }
-  #wrap { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; }
+  html,body { margin:0; height:100%; height:100dvh; background:var(--bg); overflow:hidden; touch-action:none; -webkit-user-select:none; user-select:none; -webkit-tap-highlight-color:transparent; }
+  #wrap { position:fixed; inset:0; height:100dvh; display:flex; align-items:center; justify-content:center; }
   canvas { image-rendering:pixelated; image-rendering:crisp-edges; display:block; }
   #nombre {
     position:absolute; box-sizing:border-box; border:0; outline:0; padding:0 6px; margin:0;
@@ -35,7 +35,7 @@ const RANKING_REMOTE = RANKING_URL ? {
   },
 } : null;
 
-const W = 240, H = 320;
+const W = 240; let H = 320, OY = 0; // H crece en móviles para ocupar todo el alto; OY centra las pantallas de menú
 const cv = document.getElementById('c'), ctx = cv.getContext('2d');
 ctx.imageSmoothingEnabled = false;
 const inp = document.getElementById('nombre');
@@ -44,6 +44,23 @@ const inp = document.getElementById('nombre');
 const IMG = {};
 let loaded = 0; const keys = Object.keys(ASSETS);
 keys.forEach(k => { const im = new Image(); im.onload = () => { loaded++; }; im.src = ASSETS[k]; IMG[k] = im; });
+
+// fondo estirado al alto real: se alarga el techo (arriba) y el suelo (abajo), el centro queda intacto
+const BGC = {};
+function bg(k) {
+  const im = IMG[k]; if (!im || !im.complete) return;
+  if (H === 320) { ctx.drawImage(im, 0, 0); return; }
+  let c = BGC[k];
+  if (!c || c.height !== H) {
+    c = BGC[k] = document.createElement('canvas'); c.width = W; c.height = H;
+    const x = c.getContext('2d'); x.imageSmoothingEnabled = false;
+    const E = H - 320, et = Math.round(E*0.6), eb = E - et, T = 70, B = 40;
+    x.drawImage(im, 0, 0, W, T, 0, 0, W, T + et);
+    x.drawImage(im, 0, T, W, 320 - T - B, 0, T + et, W, 320 - T - B);
+    x.drawImage(im, 0, 320 - B, W, B, 0, H - B - eb, W, B + eb);
+  }
+  ctx.drawImage(c, 0, 0);
+}
 
 // ---------- data ----------
 const CHARS = {
@@ -154,6 +171,78 @@ const SFX = {
   click(){ tone(600,0.04,'square',0.04); },
 };
 
+// ---------- música: Jingle Bells (James Lord Pierpont, 1857, dominio público) en estilo 8 bits ----------
+let musica = true;
+try { musica = localStorage.getItem('nav_musica') !== '0'; } catch(e) {}
+const NF = n => { const m = /^([A-G])(#?)(\d)$/.exec(n); const st = {C:0,D:2,E:4,F:5,G:7,A:9,B:11}[m[1]] + (m[2]?1:0); return 440 * Math.pow(2, (st + (+m[3]+1)*12 - 69) / 12); };
+// melodía: [nota, duración en negras]; '-' = silencio
+const MEL = (
+  'G4 1,E5 1,D5 1,C5 1,G4 3,G4 .5,G4 .5,G4 1,E5 1,D5 1,C5 1,A4 4,A4 1,F5 1,E5 1,D5 1,B4 4,G5 1,G5 1,F5 1,D5 1,E5 4,' +
+  'G4 1,E5 1,D5 1,C5 1,G4 4,G4 1,E5 1,D5 1,C5 1,A4 3,A4 1,A4 1,F5 1,E5 1,D5 1,G5 1,G5 1,G5 1,G5 1,A5 1,G5 1,F5 1,D5 1,C5 2,G5 2,' +
+  'E5 1,E5 1,E5 2,E5 1,E5 1,E5 2,E5 1,G5 1,C5 1.5,D5 .5,E5 4,F5 1,F5 1,F5 1.5,F5 .5,F5 1,E5 1,E5 1,E5 .5,E5 .5,E5 1,D5 1,D5 1,E5 1,D5 2,G5 2,' +
+  'E5 1,E5 1,E5 2,E5 1,E5 1,E5 2,E5 1,G5 1,C5 1.5,D5 .5,E5 4,F5 1,F5 1,F5 1.5,F5 .5,F5 1,E5 1,E5 1,E5 .5,E5 .5,G5 1,G5 1,F5 1,D5 1,C5 4'
+).split(',').map(x => { const [n, d] = x.split(' '); return [n, +d]; });
+// un acorde (raíz, quinta) por compás de 4 negras
+const BAJ = ('C,C,C,F,F,G,G,C,C,C,C,F,F,G,G,C,C,C,C,C,F,C,D,G,C,C,C,C,F,C,G,C').split(',');
+const ROOT = { C:['C3','G2'], F:['F2','C3'], G:['G2','D3'], D:['D3','A2'] };
+const BPM = 168, BEAT = 60 / BPM;
+const Musica = {
+  on:false, timer:null, gain:null, t0:0, mi:0, mt:0, bi:0, noise:null,
+  start() {
+    this.stop(); if (!sonido || !musica) return; const a = ac(); if (!a) return;
+    this.gain = a.createGain(); this.gain.gain.value = 1; this.gain.connect(a.destination);
+    if (!this.noise) { const b = a.createBuffer(1, a.sampleRate * 0.1, a.sampleRate), d = b.getChannelData(0); for (let i=0;i<d.length;i++) d[i] = Math.random()*2-1; this.noise = b; }
+    this.on = true; this.t0 = a.currentTime + 0.1; this.mi = 0; this.mt = 0; this.bi = 0;
+    this.timer = setInterval(() => this.tick(), 40); this.tick();
+  },
+  stop() {
+    this.on = false; if (this.timer) clearInterval(this.timer); this.timer = null;
+    if (this.gain && AC) { const g = this.gain; try { g.gain.setTargetAtTime(0, AC.currentTime, 0.03); } catch(e) {} setTimeout(() => { try { g.disconnect(); } catch(e) {} }, 300); }
+    this.gain = null;
+  },
+  note(type, f, t, d, vol) {
+    const a = AC, o = a.createOscillator(), g = a.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + 0.005);
+    g.gain.setValueAtTime(vol, t + d*0.75); g.gain.linearRampToValueAtTime(0, t + d*0.95);
+    o.connect(g).connect(this.gain); o.start(t); o.stop(t + d);
+  },
+  bell(t) {
+    const a = AC, s = a.createBufferSource(), f = a.createBiquadFilter(), g = a.createGain();
+    s.buffer = this.noise; f.type = 'highpass'; f.frequency.value = 7000;
+    g.gain.setValueAtTime(0.05, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.06);
+    s.connect(f).connect(g).connect(this.gain); s.start(t); s.stop(t + 0.08);
+  },
+  tick() {
+    if (!this.on || !AC) return; const until = AC.currentTime + 0.25;
+    const LOOP = MEL.reduce((s, x) => s + x[1], 0);
+    while (this.t0 + this.mt * BEAT < until) {
+      const [n, d] = MEL[this.mi % MEL.length], t = this.t0 + this.mt * BEAT;
+      if (n !== '-') this.note('square', NF(n), t, d * BEAT, 0.045);
+      this.mt += d; this.mi++;
+    }
+    while (this.t0 + this.bi * BEAT < until) {
+      const t = this.t0 + this.bi * BEAT, beat = this.bi % LOOP, ch = ROOT[BAJ[Math.floor(beat / 4) % BAJ.length]];
+      this.note('triangle', NF(ch[beat % 2]), t, BEAT * 0.9, 0.11);
+      this.bell(t + BEAT / 2); if (beat % 2) this.bell(t);
+      this.bi++;
+    }
+  },
+};
+function toggleMusica() {
+  musica = !musica; try { localStorage.setItem('nav_musica', musica ? '1' : '0'); } catch(e) {}
+  if (musica && !sonido) { sonido = true; try { localStorage.setItem('nav_sonido', '1'); } catch(e) {} }
+  if (musica && G_ && G_.count <= 0) Musica.start(); else if (!musica) Musica.stop();
+}
+document.addEventListener('visibilitychange', () => { if (!AC) return; if (document.hidden) AC.suspend(); else AC.resume(); });
+const NOTE_ICO = ["...kkkk","...kwwk","...kkkk","...k..k","...k..k",".kkk.kk","kwwkkwk","kkkk.kk"];
+function drawMusicBtn() {
+  const on = musica && sonido;
+  panel(214, 38, 236, 60, on ? '#78141e' : '#3c2832', on ? GOLD : '#82705a');
+  pix(NOTE_ICO, 218, 41, {k:'#140a12', w: on ? '#fff096' : '#9a8f86'}, 2);
+  if (!on) { ctx.fillStyle = '#ff6464'; for (let i=0;i<14;i++) ctx.fillRect(218+i, 42+i, 2, 2); }
+}
+
 // ---------- ranking ----------
 const LOCAL_KEY = 'nav_ranking_v1';
 const Ranking = {
@@ -185,6 +274,7 @@ function drawSnow(dt) {
 // ---------- game ----------
 let G_ = null;
 function newGame() {
+  Musica.stop();
   const c = CHARS[sel];
   G_ = { t:0, puntos:0, objs:[], fx:[], spawn:0.5, px:W/2, dir:1, moving:false, anim:0, react:null, reactT:0,
     dobles:0, iman:0, nextBoost:[8+Math.random()*3, 18+Math.random()*3, 28+Math.random()*3, 37+Math.random()*2], boostIdx:0,
@@ -194,7 +284,7 @@ function newGame() {
 function charBox(px) {
   const enara = sel==='enara';
   const h = enara ? 40 : 56, w = enara ? 34 : 28;
-  return { x0: px - w/2, x1: px + w/2, y0: 318 - h, y1: 318 };
+  return { x0: px - w/2, x1: px + w/2, y0: H - 2 - h, y1: H - 2 };
 }
 function spawnObj(kind) {
   const c = G_.c; let key;
@@ -202,13 +292,13 @@ function spawnObj(kind) {
   else if (kind==='resta') key = c.resta[Math.floor(Math.random()*c.resta.length)];
   else key = kind==='dobles' ? c.dobles : c.iman;
   const prog = G_.t / DURACION;
-  const v = 62 + prog*80 + Math.random()*18 + (kind==='resta' ? 8 : 0);
+  const v = (62 + prog*80 + Math.random()*18 + (kind==='resta' ? 8 : 0)) * H / 320; // misma duración de caída con pantalla más alta
   G_.objs.push({ kind, key, x: 20 + Math.random()*(W-40), y: 30, vy: v, vx: 0, rot: 0, wob: Math.random()*6 });
 }
 function addFx(txt, x, y, col) { G_.fx.push({ txt, x, y, col, t:0 }); }
 function updateGame(dt) {
   const g = G_;
-  if (g.count > 0) { const before = Math.ceil(g.count); g.count -= dt; const after = Math.ceil(g.count); if (after !== before) { after > 0 ? SFX.tick() : SFX.go(); } return; }
+  if (g.count > 0) { const before = Math.ceil(g.count); g.count -= dt; const after = Math.ceil(g.count); if (after !== before) { after > 0 ? SFX.tick() : (SFX.go(), Musica.start()); } return; }
   g.t += dt; g.anim += dt;
   if (g.t >= DURACION) { g.t = DURACION; endGame(); return; }
   // movement
@@ -255,7 +345,7 @@ function updateGame(dt) {
 let shake = 0;
 function drawChar(px, flip, frame) {
   const k = sel + '/' + frame, im = IMG[k]; if (!im) return;
-  const x = Math.round(px - 32), y = 318 - 64 + 2;
+  const x = Math.round(px - 32), y = H - 64;
   if (flip) { ctx.save(); ctx.translate(x + 64, y); ctx.scale(-1, 1); ctx.drawImage(im, 0, 0); ctx.restore(); }
   else ctx.drawImage(im, x, y);
 }
@@ -283,7 +373,7 @@ function drawGame(dt) {
   const g = G_;
   let sx = 0, sy = 0; if (shake > 0) { shake -= dt; sx = Math.round((Math.random()-0.5)*3); sy = Math.round((Math.random()-0.5)*3); }
   ctx.save(); ctx.translate(sx, sy);
-  img('fondo_juego', 0, 0);
+  bg('fondo_juego');
   // objects
   for (const o of g.objs) {
     const gk = sel + '/glow/' + o.key; const isB = o.kind==='dobles' || o.kind==='iman';
@@ -296,7 +386,7 @@ function drawGame(dt) {
   if (g.reactT > 0 && g.react) frame = g.react;
   else if (g.moving) frame = Math.floor(g.anim*7)%2 ? 'andar_1' : 'andar_2';
   const flip = (frame.startsWith('andar') && g.dir < 0);
-  if (g.dobles > 0 || g.iman > 0) { ctx.globalAlpha = 0.35 + 0.2*Math.sin(now*12); ctx.fillStyle = GOLD; const b = charBox(g.px); ctx.beginPath(); ctx.ellipse(g.px, 316, (b.x1-b.x0)/2+6, 4, 0, 0, Math.PI*2); ctx.fill(); ctx.globalAlpha = 1; }
+  if (g.dobles > 0 || g.iman > 0) { ctx.globalAlpha = 0.35 + 0.2*Math.sin(now*12); ctx.fillStyle = GOLD; const b = charBox(g.px); ctx.beginPath(); ctx.ellipse(g.px, H - 4, (b.x1-b.x0)/2+6, 4, 0, 0, Math.PI*2); ctx.fill(); ctx.globalAlpha = 1; }
   drawChar(g.px, flip, frame);
   // fx
   for (const f of g.fx) { const yy = Math.round(f.y - f.t*30); ctx.globalAlpha = Math.min(1, 1.6 - f.t*1.8); text(f.txt, f.x, yy, f.col, {center:true, sh:'#140a12'}); ctx.globalAlpha = 1; }
@@ -305,17 +395,18 @@ function drawGame(dt) {
   if (g.count > 0) {
     ctx.fillStyle='rgba(20,10,18,0.45)'; ctx.fillRect(0,36,W,H-36);
     const n = Math.ceil(g.count), sc = 6 + Math.round((g.count % 1) * 4);
-    text(String(n), W/2, 140 - sc*3.5, GOLD, {center:true, sc, sh:'#961e28'});
-    text('¡ATRAPA LO QUE LE GUSTA A ' + g.c.nombre + '!', W/2, 210, '#ffffff', {center:true, sh:'#140a12'});
-    text('ESQUIVA LO QUE NO', W/2, 222, '#ff9090', {center:true, sh:'#140a12'});
-    text(touchDevice ? 'ARRASTRA EL DEDO PARA MOVERTE' : 'MUÉVETE CON LAS FLECHAS', W/2, 240, '#c8c8dc', {center:true, sh:'#140a12'});
+    text(String(n), W/2, OY + 140 - sc*3.5, GOLD, {center:true, sc, sh:'#961e28'});
+    text('¡ATRAPA LO QUE LE GUSTA A ' + g.c.nombre + '!', W/2, OY + 210, '#ffffff', {center:true, sh:'#140a12'});
+    text('ESQUIVA LO QUE NO', W/2, OY + 222, '#ff9090', {center:true, sh:'#140a12'});
+    text(touchDevice ? 'ARRASTRA EL DEDO PARA MOVERTE' : 'MUÉVETE CON LAS FLECHAS', W/2, OY + 240, '#c8c8dc', {center:true, sh:'#140a12'});
   }
+  drawMusicBtn();
 }
 
 // ---------- end ----------
 let result = null, rankList = [], rankFrom = 'menu', rankLoading = false;
 async function endGame() {
-  const g = G_; screen = 'result'; SFX.end();
+  const g = G_; screen = 'result'; Musica.stop(); SFX.end();
   const entry = { nombre: nombre.trim().slice(0,14), puntos: g.puntos, pj: sel, t: Date.now() };
   const objTxt = g.c.restaTxt[Math.floor(Math.random()*g.c.restaTxt.length)];
   const msg = MENSAJES[Math.floor(Math.random()*MENSAJES.length)].replace('{objeto_resta}', objTxt);
@@ -328,7 +419,7 @@ async function endGame() {
   result.best = idx >= 0 ? rankList[idx].puntos : entry.puntos;
 }
 function drawResult() {
-  img('fondo_menu', 0, 0); drawSnow(lastDt);
+  bg('fondo_menu'); drawSnow(lastDt); ctx.translate(0, OY);
   text('¡TIEMPO!', W/2, 10, GOLD, {center:true, sc:3, sh:'#961e28'});
   const r = result, top = r.pos && r.total ? (r.pos <= Math.max(1, Math.ceil(r.total/2))) : true;
   const im = IMG[sel + '/' + (top ? 'contento' : 'fastidiado')]; if (im) ctx.drawImage(im, 20, 34);
@@ -350,7 +441,7 @@ function drawResult() {
   text('INICIO', W/2, 306, '#c8c8dc', {center:true}); buttons.push({id:'inicio', x0:90,y0:302,x1:150,y1:318});
 }
 function drawRanking() {
-  img('fondo_menu', 0, 0); drawSnow(lastDt);
+  bg('fondo_menu'); drawSnow(lastDt); ctx.translate(0, OY);
   text('RANKING', W/2, 10, GOLD, {center:true, sc:4, sh:'#961e28'});
   panel(10,44,230,264);
   if (rankLoading) text('CARGANDO...', W/2, 150, '#ffffff', {center:true});
@@ -377,7 +468,7 @@ function drawRanking() {
 
 // ---------- menu ----------
 function drawMenu() {
-  img('fondo_menu', 0, 0); drawSnow(lastDt);
+  bg('fondo_menu'); drawSnow(lastDt); ctx.translate(0, OY);
   text('FELIZ', W/2, 12, '#fff0aa', {center:true, sc:4, sh:'#961e28'});
   text('NAVIDAD', W/2, 44, GOLD, {center:true, sc:4, sh:'#961e28'});
   text('ELIGE PERSONAJE', W/2, 84, '#ffffff', {center:true, sh:'#140a12'});
@@ -410,21 +501,27 @@ function drawMenu() {
 let scale = 1, offX = 0, offY = 0, touchDevice = false;
 function resize() {
   const vw = window.innerWidth, vh = window.innerHeight;
+  // en vertical (móvil) el lienzo se alarga para llenar todo el alto; no se recalcula mientras se escribe el nombre (teclado abierto)
+  if (document.activeElement !== inp) {
+    const nh = Math.max(320, Math.min(600, Math.round(W * vh / vw)));
+    if (nh !== H) { H = nh; OY = Math.floor((H - 320) / 2); cv.height = H; ctx.imageSmoothingEnabled = false; }
+  }
   scale = Math.min(vw / W, vh / H);
-  if (scale >= 2) scale = Math.floor(scale * 2) / 2;
+  if (scale >= 2 && H === 320) scale = Math.floor(scale * 2) / 2;
   cv.style.width = Math.round(W*scale) + 'px'; cv.style.height = Math.round(H*scale) + 'px';
   const r = cv.getBoundingClientRect(); offX = r.left; offY = r.top;
 }
-window.addEventListener('resize', resize); resize();
+window.addEventListener('resize', resize); if (window.visualViewport) visualViewport.addEventListener('resize', resize); resize();
 function placeInput(x, y, w, h) {
   const r = cv.getBoundingClientRect(); const s = r.width / W;
   inp.style.display = 'block';
-  inp.style.left = (r.left + x*s) + 'px'; inp.style.top = (r.top + y*s) + 'px';
+  inp.style.left = (r.left + x*s) + 'px'; inp.style.top = (r.top + (y+OY)*s) + 'px';
   inp.style.width = (w*s) + 'px'; inp.style.height = (h*s) + 'px';
   inp.style.fontSize = Math.max(14, Math.round(9*s)) + 'px';
 }
 inp.addEventListener('input', () => { nombre = inp.value; try { localStorage.setItem('nav_nombre', nombre); } catch(e) {} });
 inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); tryPlay(); } e.stopPropagation(); });
+inp.addEventListener('blur', () => setTimeout(resize, 300));
 function toCanvas(e) { const r = cv.getBoundingClientRect(); return [ (e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height ]; }
 function tryPlay() {
   if (!nombre.trim()) { avisoNombre = now + 1.6; SFX.bad(); inp.focus(); return; }
@@ -443,18 +540,20 @@ function onTap(x, y) {
   SFX.click();
   if (id === 'jugar') tryPlay();
   else if (id === 'verrank') openRanking('menu');
-  else if (id === 'sonido') { sonido = !sonido; try { localStorage.setItem('nav_sonido', sonido ? '1' : '0'); } catch(e) {} }
+  else if (id === 'sonido') { sonido = !sonido; try { localStorage.setItem('nav_sonido', sonido ? '1' : '0'); } catch(e) {} if (!sonido) Musica.stop(); }
   else if (id === 'ranking') openRanking('result');
   else if (id === 'felic') screen = 'result';
   else if (id === 'otra') { newGame(); screen = 'play'; }
   else if (id === 'inicio') { screen = 'menu'; result = null; }
+  if (screen !== 'play') Musica.stop();
 }
 const keysDown = new Set(); let pointerX = null, pointerActive = false;
 cv.addEventListener('pointerdown', e => {
   e.preventDefault(); if (e.pointerType === 'touch') touchDevice = true;
   const [x, y] = toCanvas(e);
+  if (screen === 'play' && x >= 208 && y >= 36 && y <= 62) { toggleMusica(); return; }
   if (screen === 'play') { pointerActive = true; pointerX = x; try { cv.setPointerCapture(e.pointerId); } catch(_) {} ac(); }
-  else { if (document.activeElement === inp && hit(x,y) !== 'nombre') inp.blur(); onTap(x, y); }
+  else { if (document.activeElement === inp && hit(x,y-OY) !== 'nombre') inp.blur(); onTap(x, y - OY); }
 });
 cv.addEventListener('pointermove', e => { if (screen === 'play' && pointerActive) pointerX = toCanvas(e)[0]; });
 const up = () => { pointerActive = false; pointerX = null; };
@@ -467,6 +566,7 @@ window.addEventListener('keydown', e => {
     if (k === 'ArrowLeft') sel = ORDER[(ORDER.indexOf(sel)+2)%3];
     if (k === 'ArrowRight') sel = ORDER[(ORDER.indexOf(sel)+1)%3];
     if (k === 'Enter') tryPlay();
+  } else if (screen === 'play' && (k === 'm' || k === 'M')) { toggleMusica();
   } else if ((screen === 'result' || screen === 'ranking') && k === 'Enter') { newGame(); screen = 'play'; }
 });
 window.addEventListener('keyup', e => {
